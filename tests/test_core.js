@@ -24,8 +24,8 @@ function ok(name, fn) { fn(); passed++; console.log('  ✓ ' + name); }
 const J = (x) => JSON.parse(JSON.stringify(x)); // нормализация массивов из vm-контекста
 
 console.log('Данные:');
-ok('149 мероприятий, 3 дня', () => {
-  assert.strictEqual(events.length, 149);
+ok('153 мероприятия, 3 дня', () => {
+  assert.strictEqual(events.length, 153);
   assert.deepStrictEqual(J(meta.dates), ['2026-12-02', '2026-12-03', '2026-12-04']);
 });
 ok('у всех событий есть название, время, зал', () => {

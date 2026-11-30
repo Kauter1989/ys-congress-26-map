@@ -251,6 +251,13 @@ def parse(pdf_path):
     anomalies = []
     track_stats = {}
 
+    # дата актуальности программы из титульной строки PDF
+    as_of = '2026-11-26'
+    m_asof = re.search(r'по состоянию на (\d{2}\.\d{2}\.\d{4})', reader.pages[0].extract_text() or '')
+    if m_asof:
+        d, mo, yy = m_asof.group(1).split('.')
+        as_of = f'{yy}-{mo}-{d}'
+
     # --- проход 1: левая колонка -> скелеты событий; правая -> общий поток ---
     stream = []
     cur_date = None
@@ -525,7 +532,7 @@ def parse(pdf_path):
         'timezone': 'Europe/Moscow',
         'source': {
             'file': pdf_path.replace('\\', '/').split('/')[-1],
-            'asOf': '2026-11-26',
+            'asOf': as_of,
             'url': 'https://science-congress.com/',
         },
         'generatedAt': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),

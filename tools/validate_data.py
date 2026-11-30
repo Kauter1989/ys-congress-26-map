@@ -44,7 +44,13 @@ def main():
     reader = PdfReader(args.pdf)
 
     plain_pages = [(p.extract_text() or '') for p in reader.pages]
-    plain_all = '\n'.join(plain_pages)
+    # убираем колонтитулы страниц, чтобы пробы не рвались о них
+    cleaned = []
+    for t in plain_pages:
+        lines = [ln for ln in t.split('\n')
+                 if ln.strip() != 'Деловая программа' and not re.fullmatch(r'\d{1,2}', ln.strip())]
+        cleaned.append('\n'.join(lines))
+    plain_all = '\n'.join(cleaned)
     plain_nows = nows(plain_all)
 
     fails = []
@@ -62,12 +68,13 @@ def main():
         fails.append({'check': 'A_times', 'only_in_pdf': dict(only_pdf), 'only_in_data': dict(only_js)})
     a_ok = pdf_times == js_times
 
-    # --- B: заголовки (независимо: все bold9 строки правой колонки, группировка по близости y) ---
+    # --- B: заголовки (независимо: все bold9 строки правой колонки, группировка по близости y,
+    #        с переносом незакрытых заголовков через границу страницы) ---
     title_runs = []
+    run = []
+    prev_y = None
     for pi, page in enumerate(reader.pages):
         _, right = collect_lines(page)
-        run = []
-        prev_y = None
         for ln in sorted(right, key=lambda l: -l['y']):
             if ln['bold'] and ln['fs'] == 9.0:
                 if prev_y is not None and prev_y - ln['y'] > 13 and run:
@@ -80,8 +87,8 @@ def main():
                     title_runs.append(norm_space(' '.join(run)))
                     run = []
                 prev_y = None
-        if run:
-            title_runs.append(norm_space(' '.join(run)))
+    if run:
+        title_runs.append(norm_space(' '.join(run)))
     pdf_titles = Counter(title_runs)
     js_titles = Counter(e['title'] for e in events)
     b_ok = True

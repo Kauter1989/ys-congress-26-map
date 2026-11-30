@@ -14,6 +14,44 @@
   var byId = {};
   events.forEach(function (e) { byId[e.id] = e; });
 
+  /* ---------- Готовые расписания (кураторская подборка) ----------
+   * Данные подборки — в personal/presets.js (папка игнорируется git и не
+   * публикуется). Файл подключается опционально: без него вкладка скрыта. */
+  var PRESETS = [];
+  var PRESET_BY_ID = {};
+  function refreshPresets() {
+    PRESETS = (window.KMU_PRESETS || []).filter(function (p) {
+      return p && Array.isArray(p.eventIds) && p.eventIds.length &&
+        p.eventIds.every(function (id) { return byId[id]; });
+    });
+    PRESET_BY_ID = {};
+    PRESETS.forEach(function (p) { PRESET_BY_ID[p.id] = p; });
+  }
+  refreshPresets();
+  function loadOptionalPresets() {
+    var s = document.createElement('script');
+    s.src = 'personal/presets.js';
+    s.onload = function () { refreshPresets(); if (PRESETS.length) render(); };
+    s.onerror = function () { /* личных подборок нет — вкладка «Расписания» скрыта */ };
+    document.head.appendChild(s);
+  }
+  function presetEvents(p) {
+    return p.eventIds.map(function (id) { return byId[id]; }).filter(Boolean)
+      .sort(function (a, b) { return a.date.localeCompare(b.date) || C.startMin(a) - C.startMin(b); });
+  }
+  function presetsWithEvent(id) {
+    return PRESETS.filter(function (p) { return p.eventIds.indexOf(id) !== -1; });
+  }
+  function presetAltNote(id) {
+    var out = [];
+    PRESETS.forEach(function (p) {
+      (p.alternatives || []).forEach(function (a) {
+        if (a.id === id) out.push({ preset: p, note: a.note, replaces: a.replaces });
+      });
+    });
+    return out;
+  }
+
   /* ---------- Треки ---------- */
   var TRACKS = [
     { key: 'platform', name: 'Платформа развития: люди, среда, инструменты', short: 'Платформа развития', css: 'tk-platform', color: '#2c90f7' },
@@ -61,9 +99,21 @@
       ['tracks', 'domains', 'formats', 'speakers', 'selected'].forEach(function (k) {
         if (Array.isArray(saved[k])) state[k] = saved[k];
       });
-      state.selected = state.selected.filter(function (id) { return byId[id]; });
+      // миграция избранного при обновлении версии программы (oldId -> newId)
+      var mig = window.PROGRAM_MIGRATION || {};
+      if (saved.dataVersion !== meta.source.asOf) {
+        state.selected = state.selected.map(function (id) {
+          var nid = mig[id];
+          if (nid && byId[nid]) return nid;
+          return byId[id] ? id : null;
+        }).filter(Boolean);
+      } else {
+        state.selected = state.selected.filter(function (id) { return byId[id]; });
+      }
+      state.selected = state.selected.filter(function (id, i, arr) { return arr.indexOf(id) === i; });
     }
   } catch (e) { /* localStorage недоступен — работаем без сохранения */ }
+  state.dataVersion = meta.source.asOf;
 
   function persist() {
     try { localStorage.setItem(LS_KEY, JSON.stringify(state)); } catch (e) { /* ignore */ }
@@ -188,6 +238,10 @@
       html += '<button type="button" class="day-tab' + (state.day === d ? ' active' : '') + '" data-day="' + d + '">' +
         esc(C.formatDate(d)) + ' <span class="cnt">' + (counts[d] || 0) + '</span></button>';
     });
+    if (PRESETS.length) {
+      html += '<button type="button" class="day-tab presets-tab' + (state.day === 'presets' ? ' active' : '') + '" data-day="presets">' +
+        icon('cal') + ' Расписания <span class="cnt">' + PRESETS.length + '</span></button>';
+    }
     html += '<button type="button" class="day-tab fav-tab' + (state.day === 'fav' ? ' active' : '') + '" data-day="fav">' +
       icon('star') + ' Избранное <span class="cnt">' + state.selected.length + '</span></button>';
     dayTabs.innerHTML = html;
@@ -388,6 +442,76 @@
     return html;
   }
 
+  /* ---------- Готовые расписания ---------- */
+  function presetRowHtml(ev, why) {
+    return '<div class="preset-row">' +
+      '<span class="pr-time">' + ev.start + '–' + ev.end + '</span>' +
+      '<div class="pr-body">' +
+      '<button type="button" class="pr-title" data-open="' + ev.id + '">' + esc(ev.title) + '</button>' +
+      '<span class="pr-room">' + icon('pin') + esc(ev.room || ev.venue || 'зал уточняется') + '</span>' +
+      (why ? '<div class="pr-why">' + esc(why) + '</div>' : '') +
+      '</div></div>';
+  }
+
+  function renderPresets() {
+    var html = '<div class="presets-intro">' +
+      '<h2>Готовые расписания</h2>' +
+      '<p>Кураторские подборки мероприятий под профиль R&amp;D-предпринимателя и AI&nbsp;Tech Lead: ' +
+      'инсайды по финансированию (гранты, госзаказ, фонды, корпорации) и деловые контакты. ' +
+      'Каждое расписание проверено на пересечения по времени; у каждого мероприятия — пояснение, зачем оно в подборке. ' +
+      'Загрузите расписание в избранное одним кликом, скачайте .ics или соберите своё из замен ниже.</p>' +
+      '<p class="presets-conflict-note">' + icon('alert') +
+      ' 3 декабря 09:30–10:45 идут параллельно «другой» акселератор (D1) и «Доверенный ИИ» (E6). ' +
+      'Расписания решают это по-разному: первое берёт акселератор, второе — доверенный ИИ. ' +
+      'Вручную можно разделить слот: первая половина в D1, вторая — в E6 (залы в разных зонах, переход ~5–7 минут).</p>' +
+      '</div>';
+
+    PRESETS.forEach(function (p) {
+      var evs = presetEvents(p);
+      var conflicts = C.findConflicts(evs);
+      var totalMin = evs.reduce(function (s, e) { return s + C.endMin(e) - C.startMin(e); }, 0);
+      var byDate = {};
+      evs.forEach(function (e) { (byDate[e.date] = byDate[e.date] || []).push(e); });
+
+      html += '<section class="preset-card" id="preset-' + esc(p.id) + '">' +
+        '<div class="preset-head"><div class="preset-head-text">' +
+        '<h2>' + esc(p.title) + '</h2>' +
+        '<p class="preset-tagline">' + esc(p.tagline) + '</p></div>' +
+        '<span class="preset-cnt">' + evs.length + ' меропр. · ' + Math.floor(totalMin / 60) + ' ч ' + (totalMin % 60) + ' мин</span></div>' +
+        '<p class="preset-desc">' + esc(p.description) + '</p>' +
+        '<div class="preset-actions">' +
+        '<button type="button" class="btn btn-primary" data-preset-load="' + esc(p.id) + '">' + icon('star') + ' Загрузить в избранное</button>' +
+        '<button type="button" class="btn" data-preset-add="' + esc(p.id) + '">' + icon('check') + ' Добавить к избранному</button>' +
+        '<button type="button" class="btn" data-preset-ics="' + esc(p.id) + '">' + icon('download') + ' Скачать .ics</button>' +
+        '</div>' +
+        (conflicts.pairs.length ?
+          '<div class="conflict-panel"><h3>' + icon('alert') + ' Пересечения: ' + conflicts.pairs.length + '</h3></div>' :
+          '<div class="preset-ok">' + icon('check') + ' Без пересечений по времени — можно идти по расписанию целиком</div>');
+
+      Object.keys(byDate).sort().forEach(function (d) {
+        var dayEvents = byDate[d];
+        html += '<div class="preset-day"><div class="preset-day-head">' + esc(C.formatDate(d, true)) +
+          ' <span class="cnt">' + dayEvents.length + ' меропр.</span></div>' +
+          dayEvents.map(function (ev) { return presetRowHtml(ev, (p.why || {})[ev.id]); }).join('') +
+          '</div>';
+      });
+
+      if ((p.alternatives || []).length) {
+        html += '<div class="preset-alts"><h3>' + icon('filter') + ' Замены и дополнения</h3><ul>' +
+          p.alternatives.map(function (a) {
+            var ev = byId[a.id];
+            if (!ev) return '';
+            var rep = a.replaces && byId[a.replaces] ? ' <span class="alt-rep">вместо «' + esc(byId[a.replaces].title) + '»</span>' : '';
+            return '<li><button type="button" class="pr-title" data-open="' + ev.id + '">' + esc(ev.title) + '</button>' +
+              ' <span class="pr-time">' + ev.start + '–' + ev.end + ' · ' + esc(C.formatDate(ev.date)) + '</span>' + rep +
+              '<div class="pr-why">' + esc(a.note) + '</div></li>';
+          }).join('') + '</ul></div>';
+      }
+      html += '</section>';
+    });
+    return html;
+  }
+
   function emptyState() {
     return '<div class="empty-state"><div class="big">🔍</div><h3>Ничего не найдено</h3>' +
       '<p>Попробуйте изменить запрос или сбросить фильтры.</p>' +
@@ -404,7 +528,15 @@
     $('view-list').classList.toggle('active', state.view === 'list');
 
     var html;
-    if (state.day === 'fav') {
+    if (state.day === 'presets' && PRESETS.length) {
+      html = renderPresets();
+      statusLine.innerHTML = '<b>Готовые расписания</b> · ' + PRESETS.length + ' подборки · ' +
+        'кураторский отбор под финансирование и деловые контакты';
+    } else if (state.day === 'presets') {
+      html = '<div class="empty-state"><div class="big">🗓</div><h3>Личные расписания не подключены</h3>' +
+        '<p>Файл <code>personal/presets.js</code> отсутствует (папка не публикуется).</p></div>';
+      statusLine.innerHTML = '<b>Готовые расписания</b> · нет данных';
+    } else if (state.day === 'fav') {
       html = renderFavorites(conflicts);
       statusLine.innerHTML = '<b>Избранное</b> · ' + state.selected.length + ' меропр.' +
         (conflicts.pairs.length ? ' · <span style="color:var(--danger)">⚠ ' + conflicts.pairs.length + ' пересечений</span>' : '');
@@ -437,7 +569,7 @@
       if (p[0]) params[decodeURIComponent(p[0])] = decodeURIComponent(p[1] || '');
     });
     if (params.event && byId[params.event]) { openEvent(params.event); return; }
-    if (params.day && (params.day === 'all' || params.day === 'fav' || meta.dates.indexOf(params.day) !== -1)) state.day = params.day;
+    if (params.day && (params.day === 'all' || params.day === 'fav' || params.day === 'presets' || meta.dates.indexOf(params.day) !== -1)) state.day = params.day;
     if (params.view === 'grid' || params.view === 'list') state.view = params.view;
   }
 
@@ -459,6 +591,23 @@
         }).join('') + '</div>';
     });
     return html || '<p style="color:var(--muted);font-size:13px">Состав участников уточняется.</p>';
+  }
+
+  function presetWhyHtml(id) {
+    var inPresets = presetsWithEvent(id);
+    var alts = presetAltNote(id);
+    if (!inPresets.length && !alts.length) return '';
+    var html = '<div class="m-section-title">В готовых расписаниях</div>';
+    inPresets.forEach(function (p) {
+      html += '<div class="preset-why-block"><b>' + icon('cal') + ' ' + esc(p.title) + '</b>' +
+        '<p>' + esc((p.why || {})[id] || '') + '</p>' +
+        '<button type="button" class="btn btn-mini" data-goto-presets="' + esc(p.id) + '">Открыть расписание</button></div>';
+    });
+    alts.forEach(function (a) {
+      html += '<div class="preset-why-block alt"><b>' + icon('filter') + ' Замена в расписании «' + esc(a.preset.title) + '»</b>' +
+        '<p>' + esc(a.note) + '</p></div>';
+    });
+    return html;
   }
 
   function openEvent(id) {
@@ -499,6 +648,7 @@
       '</div>' +
       confHtml +
       (ev.description ? '<div class="m-desc">' + esc(ev.description) + '</div>' : '<p style="color:var(--muted)">Описание уточняется.</p>') +
+      presetWhyHtml(id) +
       '<div class="m-section-title">Участники · ' + (ev.persons || []).length + '</div>' +
       personGroups(ev);
 
@@ -717,6 +867,42 @@
       return;
     }
     if (e.target.closest('#empty-reset')) { resetFilters(); return; }
+    var pLoad = e.target.closest('[data-preset-load]');
+    if (pLoad) {
+      var pl = PRESET_BY_ID[pLoad.getAttribute('data-preset-load')];
+      if (!pl) return;
+      if (state.selected.length && state.selected.slice().sort().join() !== pl.eventIds.slice().sort().join()) {
+        if (!confirm('Заменить текущее избранное (' + state.selected.length + ' меропр.) на расписание «' + pl.title + '»?')) return;
+      }
+      state.selected = pl.eventIds.slice();
+      state.day = 'fav';
+      render();
+      window.scrollTo({ top: 0 });
+      toast('Расписание «' + pl.title + '» загружено в избранное');
+      return;
+    }
+    var pAdd = e.target.closest('[data-preset-add]');
+    if (pAdd) {
+      var pa = PRESET_BY_ID[pAdd.getAttribute('data-preset-add')];
+      if (!pa) return;
+      var addedN = 0;
+      pa.eventIds.forEach(function (id) {
+        if (state.selected.indexOf(id) === -1) { state.selected.push(id); addedN++; }
+      });
+      state.day = 'fav';
+      render();
+      window.scrollTo({ top: 0 });
+      toast(addedN ? 'Добавлено мероприятий: ' + addedN : 'Все мероприятия расписания уже в избранном');
+      return;
+    }
+    var pIcs = e.target.closest('[data-preset-ics]');
+    if (pIcs) {
+      var pi = PRESET_BY_ID[pIcs.getAttribute('data-preset-ics')];
+      if (!pi) return;
+      downloadICS(presetEvents(pi), 'kmu2026-' + pi.id + '.ics');
+      toast('Файл .ics скачан (' + pi.eventIds.length + ' меропр.)');
+      return;
+    }
     var dayBtn = e.target.closest('[data-day]');
     if (dayBtn) { state.day = dayBtn.getAttribute('data-day'); render(); window.scrollTo({ top: 0 }); }
   });
@@ -737,6 +923,16 @@
       var ev = byId[one.getAttribute('data-ics-one')];
       downloadICS([ev], 'kmu2026-' + ev.id + '.ics');
       toast('Файл .ics скачан');
+      return;
+    }
+    var gp = e.target.closest('[data-goto-presets]');
+    if (gp) {
+      var pid = gp.getAttribute('data-goto-presets');
+      closeModal();
+      state.day = 'presets';
+      render();
+      var card = document.getElementById('preset-' + pid);
+      if (card) card.scrollIntoView({ block: 'start' });
       return;
     }
     var share = e.target.closest('[data-share]');
@@ -793,6 +989,7 @@
     buildFilterControls();
     applyHash();
     render();
+    loadOptionalPresets();
     if (location.hash.indexOf('#event=') === 0) {
       var id = decodeURIComponent(location.hash.split('=')[1] || '');
       if (byId[id]) openEvent(id);
